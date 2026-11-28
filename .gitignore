@@ -1,0 +1,16 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Data files (download them, never commit them)
+*.csv
+*.csv.gz
+*.parquet
+
+# Secrets
+.env
+
+# Editor / OS
+.vscode/
+.DS_Store
