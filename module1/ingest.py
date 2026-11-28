@@ -1,6 +1,7 @@
 """Load NY taxi CSV data into Postgres, in chunks, idempotently."""
 
 import argparse
+import io
 import time
 
 import pandas as pd
@@ -26,6 +27,20 @@ DTYPE = {
     "congestion_surcharge": "float64",
 }
 PARSE_DATES = ["tpep_pickup_datetime", "tpep_dropoff_datetime"]
+
+
+def copy_chunk(conn, table, chunk):
+    """Bulk-load one chunk with Postgres COPY (much faster than INSERT)."""
+    buffer = io.StringIO()
+    chunk.to_csv(buffer, index=False, header=False)  # missing values -> empty -> NULL
+    buffer.seek(0)
+
+    columns = ", ".join(f'"{c}"' for c in chunk.columns)
+    sql = f'COPY "{table}" ({columns}) FROM STDIN WITH (FORMAT csv)'
+
+    # Raw psycopg2 cursor on the SAME connection, so it stays in our transaction
+    with conn.connection.cursor() as cur:
+        cur.copy_expert(sql, buffer)
 
 
 def parse_args():
@@ -73,14 +88,7 @@ def main():
                 )
                 print(f"Created table {args.table}")
 
-            chunk.to_sql(
-                name=args.table,
-                con=conn,
-                if_exists="append",
-                index=False,
-                method="multi",  # many rows per INSERT statement (faster)
-                chunksize=10_000,  # rows per INSERT statement
-            )
+            copy_chunk(conn, args.table, chunk)
             total_rows += len(chunk)
             print(f"chunk {i}: inserted {len(chunk)} rows "
                   f"(total {total_rows}, {time.time() - start:.0f}s)")

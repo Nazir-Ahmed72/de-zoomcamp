@@ -227,17 +227,17 @@ Open http://localhost:8080 and add a server with host `pgdatabase`, port `5432`.
 
 **4. Build and run the ingestion**
 ```bash
-docker build -t taxi_ingest:v001 .
+docker build -t taxi_ingest:v002 .
 
 docker run --rm --network module1_default \
   -v "$(pwd)":/data \
-  taxi_ingest:v001 \
+  taxi_ingest:v002 \
     --user root --password root \
     --host pgdatabase --port 5432 \
     --db ny_taxi --table yellow_taxi_data \
     --file /data/yellow_tripdata_2021-01.csv.gz
 ```
-It takes about 10 minutes. The last line should be:
+It takes about 20–30 seconds. The last line should be:
 ```
 Verified: table yellow_taxi_data has 1369765 rows (matches the file).
 ```
@@ -258,8 +258,10 @@ SELECT COUNT(*) FROM yellow_taxi_data;   -- 1369765
 
 ## What I'd improve
 
-- The load is slow, around 10 minutes, because `to_sql` sends regular INSERTs. Postgres has a
-  `COPY` command built for bulk loading that should bring this down to seconds.
+- ~~The load is slow~~ Fixed. My first version used `to_sql`, which sends regular INSERTs and
+  took about 10 minutes. I switched to Postgres `COPY`, which streams each chunk as CSV, and the
+  same load now takes about 22 seconds. I loaded both versions into separate tables and compared
+  them with `EXCEPT ALL` in both directions: 0 differences.
 - `ingest.py` still takes the password as a command-line argument, so it ends up in shell history.
   Reading it from an environment variable would be cleaner.
 
