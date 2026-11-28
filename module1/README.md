@@ -263,10 +263,4 @@ SELECT COUNT(*) FROM yellow_taxi_data;   -- 1369765
 - `ingest.py` still takes the password as a command-line argument, so it ends up in shell history.
   Reading it from an environment variable would be cleaner.
 
-## Mistakes I made along the way
 
-- My first connection failed with `No module named 'psycopg'`. SQLAlchemy 2.x looks for the newer
-  psycopg 3 driver by default, and I had psycopg2 installed. The fix was writing
-  `postgresql+psycopg2://` in the connection URL.
-- I typed `ny_taxi~` instead of `ny_taxi` and spent a minute wondering why the database "didn't exist".
-- I ran two loads at once and locked myself out of my own table (see section 7).
