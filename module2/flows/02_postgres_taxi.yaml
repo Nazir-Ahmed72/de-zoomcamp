@@ -1,0 +1,106 @@
+id: 02_postgres_taxi
+namespace: zoomcamp
+description: Download one month of yellow taxi data and load it into the module1 Postgres (safe to re-run).
+
+inputs:
+  - id: year
+    type: SELECT
+    values: ["2019", "2020", "2021"]
+    defaults: "2021"
+
+  - id: month
+    type: SELECT
+    values: ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"]
+    defaults: "01"
+
+variables:
+  file: "yellow_tripdata_{{ inputs.year }}-{{ inputs.month }}.csv"
+  pg_url: "jdbc:postgresql://pgdatabase:5432/ny_taxi"
+  url: "https://github.com/DataTalksClub/nyc-tlc-data/releases/download/yellow/yellow_tripdata_{{ inputs.year }}-{{ inputs.month }}.csv.gz"
+
+tasks:
+  # 1a. Download the .csv.gz with Kestra's built-in HTTP task
+  - id: download
+    type: io.kestra.plugin.core.http.Download
+    uri: "{{ render(vars.url) }}"
+
+  # 1b. Unzip it to a plain CSV
+  - id: extract
+    type: io.kestra.plugin.scripts.shell.Commands
+    taskRunner:
+      type: io.kestra.plugin.core.runner.Process
+    inputFiles:
+      data.csv.gz: "{{ outputs.download.uri }}"
+    outputFiles:
+      - "*.csv"
+    commands:
+      - gunzip -c data.csv.gz > "{{ render(vars.file) }}"
+
+  # 2. Make sure the final table and an empty staging table exist
+  - id: create_tables
+    type: io.kestra.plugin.jdbc.postgresql.Queries
+    url: "{{ vars.pg_url }}"
+    username: "{{ kv('POSTGRES_USER') }}"
+    password: "{{ kv('POSTGRES_PASSWORD') }}"
+    sql: |
+      CREATE TABLE IF NOT EXISTS yellow_tripdata (
+        unique_row_id          text PRIMARY KEY,
+        filename               text,
+        vendorid               text,
+        tpep_pickup_datetime   timestamp,
+        tpep_dropoff_datetime  timestamp,
+        passenger_count        double precision,
+        trip_distance          double precision,
+        ratecodeid             text,
+        store_and_fwd_flag     text,
+        pulocationid           integer,
+        dolocationid           integer,
+        payment_type           text,
+        fare_amount            double precision,
+        extra                  double precision,
+        mta_tax                double precision,
+        tip_amount             double precision,
+        tolls_amount           double precision,
+        improvement_surcharge  double precision,
+        total_amount           double precision,
+        congestion_surcharge   double precision
+      );
+
+      CREATE TABLE IF NOT EXISTS yellow_tripdata_staging (LIKE yellow_tripdata);
+      ALTER TABLE yellow_tripdata_staging ALTER COLUMN unique_row_id DROP NOT NULL;
+      TRUNCATE yellow_tripdata_staging;
+
+  # 3. Bulk-load the CSV into staging (same COPY idea as module1)
+  - id: copy_to_staging
+    type: io.kestra.plugin.jdbc.postgresql.CopyIn
+    url: "{{ vars.pg_url }}"
+    username: "{{ kv('POSTGRES_USER') }}"
+    password: "{{ kv('POSTGRES_PASSWORD') }}"
+    table: yellow_tripdata_staging
+    from: "{{ outputs.extract.outputFiles[render(vars.file)] }}"
+    format: CSV
+    header: true
+    columns: [vendorid, tpep_pickup_datetime, tpep_dropoff_datetime, passenger_count, trip_distance,
+              ratecodeid, store_and_fwd_flag, pulocationid, dolocationid, payment_type, fare_amount,
+              extra, mta_tax, tip_amount, tolls_amount, improvement_surcharge, total_amount,
+              congestion_surcharge]
+
+  # 4. Give every row a fingerprint, then insert only rows we don't have yet
+  - id: merge_into_final
+    type: io.kestra.plugin.jdbc.postgresql.Queries
+    url: "{{ vars.pg_url }}"
+    username: "{{ kv('POSTGRES_USER') }}"
+    password: "{{ kv('POSTGRES_PASSWORD') }}"
+    sql: |
+      UPDATE yellow_tripdata_staging
+      SET filename = '{{ render(vars.file) }}',
+          unique_row_id = md5(concat_ws('|', vendorid, tpep_pickup_datetime, tpep_dropoff_datetime,
+                                        pulocationid, dolocationid, fare_amount, trip_distance));
+
+      INSERT INTO yellow_tripdata
+      SELECT * FROM yellow_tripdata_staging
+      ON CONFLICT (unique_row_id) DO NOTHING;
+
+  # 5. Delete the downloaded file from Kestra's storage
+  - id: purge_files
+    type: io.kestra.plugin.core.storage.PurgeCurrentExecutionFiles

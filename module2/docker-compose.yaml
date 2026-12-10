@@ -1,0 +1,72 @@
+# Kestra (orchestrator) + its own Postgres for metadata.
+# UI: http://localhost:8090  (8080 is already used by pgAdmin from module1)
+services:
+  kestra_postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: kestra
+      POSTGRES_USER: kestra
+      POSTGRES_PASSWORD: ${KESTRA_DB_PASSWORD:?set KESTRA_DB_PASSWORD in .env}
+    volumes:
+      - kestra_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kestra -d kestra"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  kestra:
+    image: kestra/kestra:latest
+    pull_policy: always
+    user: "root"
+    command: server standalone
+    volumes:
+      - kestra_data:/app/storage
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/kestra-wd:/tmp/kestra-wd
+    environment:
+      KESTRA_CONFIGURATION: |
+        datasources:
+          postgres:
+            url: jdbc:postgresql://kestra_postgres:5432/kestra
+            driverClassName: org.postgresql.Driver
+            username: kestra
+            password: ${KESTRA_DB_PASSWORD}
+        kestra:
+          server:
+            basicAuth:
+              username: "${KESTRA_USER:?set KESTRA_USER in .env}"
+              password: "${KESTRA_PASSWORD:?set KESTRA_PASSWORD in .env}"
+          repository:
+            type: postgres
+          queue:
+            type: postgres
+          storage:
+            type: local
+            local:
+              basePath: "/app/storage"
+          tasks:
+            tmpDir:
+              path: /tmp/kestra-wd/tmp
+          url: http://localhost:8090/
+    ports:
+      - "8090:8080"
+    # join module1's network so flows can reach its Postgres as pgdatabase:5432
+    # (start module1 first: cd ../module1 && docker compose up -d)
+    networks:
+      - default
+      - module1_default
+    depends_on:
+      kestra_postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  kestra_postgres_data:
+  kestra_data:
+
+networks:
+  default:
+  module1_default:
+    external: true

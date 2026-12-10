@@ -14,3 +14,11 @@ __pycache__/
 # Editor / OS
 .vscode/
 .DS_Store
+
+# GCP service-account keys (never commit these)
+keys/
+*service-account*.json
+gcp-creds*.json
+
+# Editor lock/swap files
+*.swp

@@ -1,0 +1,20 @@
+id: 01_hello_world
+namespace: zoomcamp
+
+inputs:
+  - id: name
+    type: STRING
+    defaults: Nazir
+
+tasks:
+  - id: greet
+    type: io.kestra.plugin.core.log.Log
+    message: "Hello {{ inputs.name }}, welcome to Kestra!"
+
+  - id: make_output
+    type: io.kestra.plugin.core.debug.Return
+    format: "Run started at {{ execution.startDate }}"
+
+  - id: show_output
+    type: io.kestra.plugin.core.log.Log
+    message: "Previous task returned: {{ outputs.make_output.value }}"
