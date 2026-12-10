@@ -41,6 +41,7 @@ Kestra runs in its own Compose project, but it also joins Module 1's Docker netw
 | `docker-compose.yaml` | Starts Kestra and the small Postgres that stores Kestra's own state |
 | `flows/01_hello_world.yaml` | My first flow: inputs, tasks and passing outputs between tasks |
 | `flows/02_postgres_taxi.yaml` | The real pipeline: one month of taxi data into Postgres, safe to re-run |
+| `flows/03_postgres_taxi_scheduled.yaml` | Same pipeline, but the month comes from a monthly schedule, so it can run by itself and backfill history |
 | `.env.example` | Kestra login and database password to fill in. The real `.env` stays on my machine |
 | `images/` | Screenshots of runs |
 
@@ -96,6 +97,50 @@ All 6 tasks green, 1 minute 37 seconds end to end. The CSV download and the `COP
 
 ---
 
+## Schedules and backfills
+
+Flow 03 has no inputs. The month comes from a schedule trigger instead:
+
+```yaml
+triggers:
+  - id: monthly
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "0 9 1 * *"        # 09:00 on the 1st of every month
+
+variables:
+  file: "yellow_tripdata_{{ (trigger.date ?? execution.startDate) | date('yyyy-MM') }}.csv"
+```
+
+A **backfill** tells Kestra "pretend this schedule was running since February 2021 and do the runs I
+missed." I backfilled **Feb 1 → Apr 2, 2021**, and Kestra created one run per month on its own.
+
+```mermaid
+flowchart LR
+    BF["Backfill<br/>2021-02-01 → 2021-04-02"] --> R1["run: 2021-02"] --> R2["run: 2021-03"] --> R3["run: 2021-04"]
+    R1 & R2 & R3 --> PG[("yellow_tripdata")]
+```
+
+The flow has `concurrency: limit: 1`, so the runs go **one after another**. All of them share the same
+staging table. Two runs at once would truncate each other's staging data halfway through the load.
+
+| Month | Rows loaded |
+|---|---|
+| 2021-01 (from flow 02) | 1,369,765 |
+| 2021-02 | 1,371,707 |
+| 2021-03 | 1,925,152 |
+| 2021-04 | 2,171,186 |
+| **Total** | **6,837,810** (all `unique_row_id` values distinct) |
+
+![One backfill run: all 6 tasks succeeded, merge step 4m 20s](images/backfill_run_gantt.png)
+
+**Something I noticed:** the merge step took about 1 minute for January but **4m 20s** in this
+backfill run. Each new month has more rows to hash, and `ON CONFLICT` checks every one against a
+primary-key index that keeps growing (6.8M rows by the end). Download, unzip and `COPY` stayed fast
+at about 20 seconds together. It's a good reminder that deduplication isn't free, and the reason
+warehouses like BigQuery partition big tables by date.
+
+---
+
 ## The ideas behind it
 
 ### 1. Script vs orchestrator
@@ -133,6 +178,7 @@ KV Store. The YAML I commit has no passwords in it, the same idea as `.env` in M
 | Problem | Cause | Fix |
 |---|---|---|
 | `docker: command not found` in Ubuntu | Docker Desktop's WSL integration was off for my distro | Docker Desktop → Settings → Resources → WSL integration → enable Ubuntu |
+| `Unable to find trigger` | I clicked **Execute** on the scheduled flow. Manual runs have no `trigger` | Fallback `trigger.date ?? execution.startDate`, and load history with **Backfill**, not Execute |
 | Kestra login page kept looping | I changed `.env` while Kestra was running. Containers only read `.env` when they're created | `docker compose down -v && docker compose up -d` |
 | `Unrecognized field "pluginDefaults"` | My Kestra version (2.0) doesn't accept that flow section | Put the connection settings on each Postgres task |
 | `wget: not found` | The Kestra image doesn't ship `wget` | Use Kestra's built-in `http.Download` task, and only `gunzip` in the shell |
@@ -143,7 +189,7 @@ door. Lesson: between containers, connect by **service name** on a shared networ
 
 ## Next
 
-- [ ] Schedules and backfills (load a whole year automatically)
+- [x] Schedules and backfills
 - [ ] GCP: KV Store settings, create the bucket and dataset from a flow
 - [ ] CSV → Cloud Storage → BigQuery with `MERGE`
 - [ ] Homework
